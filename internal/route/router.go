@@ -2,7 +2,6 @@ package route
 
 import (
 	"ApiGateway/internal/middleware"
-	"context"
 	"log"
 	"net/http"
 	"regexp"
@@ -28,7 +27,7 @@ func Middleware(routes Router) middleware.Middleware {
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), "endpoint", endpoint)
+			ctx := WithID(r.Context(), endpoint)
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

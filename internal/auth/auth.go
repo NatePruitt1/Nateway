@@ -60,8 +60,8 @@ func (auth *Authenticator) verifyToken(token, keyname string) (bool, error) {
 func Middleware(auth Authenticator) middleware.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			endpoint, ok := r.Context().Value("endpoint").(*route.Endpoint)
-			if endpoint == nil || !ok {
+			endpoint := route.FromContext(r.Context())
+			if endpoint == nil {
 				http.Error(w, "Error retrieving endpoint routing information.", http.StatusInternalServerError)
 				log.Print("Failed to retrieve endpoint.\n")
 				return

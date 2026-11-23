@@ -19,7 +19,12 @@ func Log(w http.ResponseWriter, r *http.Request) {
 func ProxyHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Send the request to the endpoint.
-		endpoint := r.Context().Value("endpoint").(*route.Endpoint)
+		endpoint := route.FromContext(r.Context())
+		if endpoint == nil {
+			log.Println("No route found for proxy.")
+			w.WriteHeader(404)
+			return
+		}
 
 		outReq := r.Clone(r.Context())
 		outReq.URL.Scheme = "http"
