@@ -5,10 +5,12 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+
+	"github.com/valyala/fasthttp"
 )
 
 type Router interface {
-	GetEndpoint(r *http.Request) (*Endpoint, error)
+	GetEndpoint(r *fasthttp.RequestCtx) (*Endpoint, error)
 }
 
 const pathValidationPattern = `^(/|(/(\.?[\p{L}\p{N}\p{M}])+)+)$`
@@ -18,18 +20,18 @@ func getPathValidationPattern() *regexp.Regexp {
 }
 
 func Middleware(routes Router) middleware.Middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			endpoint, err := routes.GetEndpoint(r)
+	return func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
+		return func(ctx *fasthttp.RequestCtx) {
+			endpoint, err := routes.GetEndpoint(ctx)
 			if err != nil || endpoint == nil {
-				log.Printf("No route found for %s", r.URL.Path)
-				http.Error(w, "Endpoint not found.", http.StatusNotFound)
+				log.Printf("No route found for %s", ctx.URI().Path())
+				ctx.Error("Endpoint not found.", http.StatusNotFound)
 				return
 			}
 
-			ctx := WithID(r.Context(), endpoint)
+			WithID(ctx, endpoint)
 
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+			next(ctx)
+		}
 	}
 }

@@ -1,12 +1,12 @@
 package middleware
 
 import (
-	"net/http"
+	"github.com/valyala/fasthttp"
 )
 
-type Middleware func(http.Handler) http.Handler
+type Middleware func(next fasthttp.RequestHandler) fasthttp.RequestHandler
 
-func Chain(handler http.Handler, middlewares ...Middleware) http.Handler {
+func Chain(handler fasthttp.RequestHandler, middlewares ...Middleware) fasthttp.RequestHandler {
 	for i := len(middlewares) - 1; i >= 0; i-- {
 		handler = middlewares[i](handler)
 	}

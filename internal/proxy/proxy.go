@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+
+	"github.com/valyala/fasthttp"
 )
 
 func Log(w http.ResponseWriter, r *http.Request) {
@@ -16,50 +18,54 @@ func Log(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func ProxyHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func ProxyHandler() fasthttp.RequestHandler {
+	return fasthttp.RequestHandler(func(ctx *fasthttp.RequestCtx) {
 		// Send the request to the endpoint.
-		endpoint := route.FromContext(r.Context())
+		endpoint := route.FromContext(ctx)
 		if endpoint == nil {
 			log.Println("No route found for proxy.")
-			w.WriteHeader(404)
+			ctx.Response.Header.SetStatusCode(404)
 			return
 		}
 
-		outReq := r.Clone(r.Context())
-		outReq.URL.Scheme = "http"
-		outReq.URL.Host = endpoint.Address
-		outReq.URL.Path = r.URL.Path
-		outReq.URL.RawQuery = r.URL.RawQuery
+		req := fasthttp.AcquireRequest()
+		resp := fasthttp.AcquireResponse()
 
-		outReq.RequestURI = ""
+		defer fasthttp.ReleaseRequest(req)
 
-		client := &http.Client{}
-		resp, err := client.Do(outReq)
-		if err != nil {
-			log.Println(err.Error())
-			w.WriteHeader(502)
+		ctx.Request.Header.CopyTo(&req.Header)
+		req.SetRequestURIBytes(ctx.RequestURI())
+		req.Header.SetHost(string(ctx.Host()))
+
+		req.SetBodyStream(ctx.RequestBodyStream(), ctx.Request.Header.ContentLength())
+
+		if err := endpoint.Client.Do(req, resp); err != nil {
+			fasthttp.ReleaseResponse(resp)
+			ctx.SetStatusCode(fasthttp.StatusBadGateway)
+			ctx.SetBodyString("failed to get response from upstream host.")
 			return
 		}
-		// 5. Copy headers from the backend response to the client response
-		for key, values := range resp.Header {
-			for _, value := range values {
-				w.Header().Add(key, value)
-			}
-		}
 
-		// 6. Copy the status code (Must happen AFTER setting headers, but BEFORE writing the body)
-		w.WriteHeader(resp.StatusCode)
+		resp.Header.CopyTo(&ctx.Response.Header)
+		ctx.SetStatusCode(resp.StatusCode())
 
-		// 7. Stream the body chunks directly to the client
-		// io.Copy uses a 32KB internal buffer to read and write concurrently
-		_, err = io.Copy(w, resp.Body)
-		if err != nil {
-			// The status header has already been sent, so we can't send an http.Error anymore.
-			// Instead, log the connection failure.
-			println("Error streaming response body:", err.Error())
-		}
-
-		Log(w, r)
+		ctx.SetBodyStream(&pooledBodyStream{
+			Reader: resp.BodyStream(),
+			resp:   resp,
+		}, resp.Header.ContentLength())
 	})
+}
+
+type pooledBodyStream struct {
+	io.Reader
+	resp *fasthttp.Response
+}
+
+func (p *pooledBodyStream) Close() error {
+	var err error
+	if c, ok := p.Reader.(io.Closer); ok {
+		err = c.Close()
+	}
+	fasthttp.ReleaseResponse(p.resp)
+	return err
 }

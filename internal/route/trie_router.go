@@ -1,7 +1,7 @@
 package route
 
 import (
-	"net/http"
+	"github.com/valyala/fasthttp"
 )
 
 type TrieRouter struct {
@@ -22,8 +22,8 @@ func NewPrefixTreeRouter(epMap map[string]*Endpoint) (*TrieRouter, error) {
 	}, nil
 }
 
-func (tr *TrieRouter) GetEndpoint(r *http.Request) (*Endpoint, error) {
-	ep := tr.PrefixTree.Find([]byte(r.URL.Path))
+func (tr *TrieRouter) GetEndpoint(r *fasthttp.RequestCtx) (*Endpoint, error) {
+	ep := tr.PrefixTree.Find(r.URI().Path())
 
 	if ep == nil {
 		return nil, ErrNoRoute

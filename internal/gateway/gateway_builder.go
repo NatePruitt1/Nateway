@@ -16,10 +16,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"log"
-	"net/url"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/valyala/fasthttp"
 )
 
 var ErrRedisPing = errors.New("redis ping failure.")
@@ -46,6 +46,10 @@ func (gateway *Gateway) BuildRedis(gatewayConfig config.Gateway) error {
 
 func (gateway *Gateway) BuildCertificates(gatewayConfig config.Gateway) error {
 	// Build the cert keys.
+	if gatewayConfig.AuthenticatorConfig == nil || len(gatewayConfig.AuthenticatorConfig.Certificates) == 0 {
+		return nil
+	}
+
 	certMap := make(map[string]*rsa.PublicKey)
 	// Turn the certificates into a map of public keys.
 	for _, certPair := range gatewayConfig.AuthenticatorConfig.Certificates {
@@ -100,6 +104,10 @@ func (gateway *Gateway) BuildRouteList(gatewayConfig config.Gateway) (map[string
 			AuthRequired: gatewayConfig.EndpointConfig[e].Auth,
 			AuthKey:      gatewayConfig.EndpointConfig[e].AuthKey,
 			Address:      gatewayConfig.EndpointConfig[e].Target,
+			Client: &fasthttp.HostClient{
+				Addr:               gatewayConfig.EndpointConfig[e].Target,
+				StreamResponseBody: true,
+			},
 		}
 
 		routes[gatewayConfig.EndpointConfig[e].Path] = &routeList[e]
@@ -113,15 +121,7 @@ func (gateway *Gateway) BuildRouteList(gatewayConfig config.Gateway) (map[string
 func BuildGateway(gatewayConfig config.Gateway) (*Gateway, error) {
 	gateway := &Gateway{}
 
-	location, err := url.Parse(gatewayConfig.ListenLocation)
-	if err != nil {
-		return nil, err
-	}
-	if location == nil {
-		return nil, errors.New("listen location must not be nil.")
-	}
-
-	gateway.ListenLocation = location
+	gateway.ListenLocation = gatewayConfig.ListenLocation
 
 	if err := config.Validate(gatewayConfig); err != nil {
 		return nil, err
@@ -151,19 +151,28 @@ func BuildGateway(gatewayConfig config.Gateway) (*Gateway, error) {
 		return nil, err
 	}
 
+	middlewares := make([]middleware.Middleware, 0)
+
 	rM := route.Middleware(router)
+	middlewares = append(middlewares, rM)
 
-	limiter := ratelimit.LimiterFromConfig(gatewayConfig.LimiterConfig, gateway.Redis)
-	gateway.Limiter = limiter
+	if gatewayConfig.LimiterConfig != nil {
+		limiter := ratelimit.LimiterFromConfig(gatewayConfig.LimiterConfig, gateway.Redis)
+		gateway.Limiter = limiter
 
-	lM := ratelimit.Middleware(limiter)
-
-	authenticator := auth.Authenticator{
-		Keys: gateway.Certificates,
+		lM := ratelimit.Middleware(limiter)
+		middlewares = append(middlewares, lM)
 	}
 
-	aM := auth.Middleware(authenticator)
+	if len(gateway.Certificates) > 0 {
+		authenticator := auth.Authenticator{
+			Keys: gateway.Certificates,
+		}
 
-	gateway.Entry = middleware.Chain(proxy.ProxyHandler(), []middleware.Middleware{rM, lM, aM}...)
+		aM := auth.Middleware(authenticator)
+		middlewares = append(middlewares, aM)
+	}
+
+	gateway.Entry = middleware.Chain(proxy.ProxyHandler(), middlewares...)
 	return gateway, nil
 }

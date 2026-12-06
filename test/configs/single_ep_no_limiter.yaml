@@ -1,0 +1,12 @@
+# Config Example, testing out :)
+redis:
+  address: 'localhost:6379'
+  password: ""
+  db: 0
+
+listen: 'localhost:8080'
+
+endpoints:
+  - path: '/api/v1/resource1'
+    target: 'localhost:8081'
+    auth_required: false

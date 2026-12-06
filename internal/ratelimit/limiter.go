@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/valyala/fasthttp"
 )
 
 type Limiter struct {
@@ -25,58 +26,58 @@ func LimiterFromConfig(cfg *config.Limiter, redisClient *redis.Client) *Limiter 
 }
 
 func Middleware(limiter *Limiter) middleware.Middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
+		return func(ctx *fasthttp.RequestCtx) {
 			// Check the general token bucket.
 			if limiter.GlobalBucket != nil {
-				ok, _, err := limiter.GlobalBucket.AllowAll(r.Context())
+				ok, _, err := limiter.GlobalBucket.AllowAll(ctx)
 
 				if err != nil {
 					log.Printf("Error encountered allowing request in general token bucket: %v", err)
-					http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+					ctx.Error(http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 					return
 				} else if !ok {
 					log.Printf("General rate limit exceeded.")
-					http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+					ctx.Error(http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 					return
 				}
 			}
 
 			if limiter.PathBucket != nil {
-				ok, _, err := limiter.PathBucket.Allow(r.Context(), r.URL.Path)
+				ok, _, err := limiter.PathBucket.Allow(ctx, string(ctx.URI().Path()))
 				if err != nil {
 					log.Printf("Error encountered allowing request in path token bucket: %v", err)
-					http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+					ctx.Error(http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 					return
 				} else if !ok {
-					log.Printf("Path rate limit exceeded on %s.", r.URL.Path)
-					http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+					log.Printf("Path rate limit exceeded on %s.", ctx.URI().Path())
+					ctx.Error(http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 					return
 				}
 			}
 
 			if limiter.HostBucket != nil {
-				host, _, err := net.SplitHostPort(r.RemoteAddr)
+				host, _, err := net.SplitHostPort(ctx.RemoteAddr().String())
 
 				if err != nil {
-					log.Printf("Error encountered parsing request host %s: %v", r.RemoteAddr, err)
-					http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+					log.Printf("Error encountered parsing request host %s: %v", ctx.RemoteAddr(), err)
+					ctx.Error(http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 					return
 				}
 
-				ok, _, err := limiter.HostBucket.Allow(r.Context(), host)
+				ok, _, err := limiter.HostBucket.Allow(ctx, host)
 				if err != nil {
 					log.Printf("Error encountered allowing request in ip token bucket: %v", err)
-					http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+					ctx.Error(http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 					return
 				} else if !ok {
-					log.Printf("IP specific rate limit exceeded for ip %s on path %s", r.RemoteAddr, r.URL.Path)
-					http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+					log.Printf("IP specific rate limit exceeded for ip %s on path %s", ctx.RemoteAddr(), ctx.URI().Path())
+					ctx.Error(http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 					return
 				}
 			}
 
-			next.ServeHTTP(w, r)
-		})
+			next(ctx)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/valyala/fasthttp"
 )
 
 type Authenticator struct {
@@ -58,36 +59,36 @@ func (auth *Authenticator) verifyToken(token, keyname string) (bool, error) {
 }
 
 func Middleware(auth Authenticator) middleware.Middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			endpoint := route.FromContext(r.Context())
+	return func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
+		return func(ctx *fasthttp.RequestCtx) {
+			endpoint := route.FromContext(ctx)
 			if endpoint == nil {
-				http.Error(w, "Error retrieving endpoint routing information.", http.StatusInternalServerError)
+				ctx.Error("Error retrieving endpoint routing information.", http.StatusInternalServerError)
 				log.Print("Failed to retrieve endpoint.\n")
 				return
 			} else if endpoint.AuthRequired {
-				token := extractToken(r.Header.Get("Authorization"))
+				token := extractToken(string(ctx.Request.Header.Peek("Authorization")))
 				if token != "" {
 					valid, err := auth.verifyToken(token, endpoint.AuthKey)
 					if err != nil {
 						log.Printf("Invalid token error: %v\n", err)
 					}
 					if !valid {
-						http.Error(w, "Invalid token", http.StatusUnauthorized)
+						ctx.Error("Invalid token", http.StatusUnauthorized)
 						log.Print("Invalid Token\n")
 						return
 					} else {
-						next.ServeHTTP(w, r)
+						next(ctx)
 					}
 				} else {
-					http.Error(w, "Token not provided.", http.StatusUnauthorized)
+					ctx.Error("Token not provided.", http.StatusUnauthorized)
 					log.Print("Token not provided.\n")
 					return
 				}
 			} else {
-				next.ServeHTTP(w, r)
+				next(ctx)
 			}
-		})
+		}
 	}
 }
 

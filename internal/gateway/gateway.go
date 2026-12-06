@@ -8,12 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
-	"net/url"
 	"os"
 
 	"github.com/goccy/go-yaml"
 	"github.com/redis/go-redis/v9"
+	"github.com/valyala/fasthttp"
 )
 
 var ErrNoListenLocation = errors.New("No listening target provided.")
@@ -36,9 +35,9 @@ type Gateway struct {
 	Certificates   map[string]*rsa.PublicKey
 	VersionNumber  string
 	Limiter        *ratelimit.Limiter
-	ListenLocation *url.URL
+	ListenLocation string
 
-	Entry http.Handler
+	Entry fasthttp.RequestHandler
 }
 
 func LoadGateway(filepath string) (*Gateway, error) {
